@@ -4113,12 +4113,52 @@
         if (!isManager) return;
         const project = data.projects.find(p => p.id === projectId);
         if (!project) return;
-        const newName = await customPrompt('Editar Proyecto', 'Nombre del proyecto:', project.name);
-        if (newName && newName.trim()) {
-            project.name = newName.trim();
+        const modalOverlay = document.createElement('div');
+        modalOverlay.className = 'modal-overlay';
+        modalOverlay.innerHTML = `
+            <div class="modal-content" style="max-width: 480px;">
+                <div class="modal-header">
+                    <h3><i class="fas fa-folder-open" style="color:var(--accent);"></i> Editar Proyecto</h3>
+                    <button class="modal-close"><i class="fas fa-times"></i></button>
+                </div>
+                <div class="form-row">
+                    <div class="form-group full-width">
+                        <label>Nombre del proyecto</label>
+                        <input type="text" id="editProjectName" value="${escapeHtml(project.name)}">
+                    </div>
+                </div>
+                <div class="modal-buttons">
+                    <button class="btn-secondary" id="modalCancelBtn">Cancelar</button>
+                    <button class="btn-danger" id="modalDeleteBtn"><i class="fas fa-trash"></i> Eliminar</button>
+                    <button class="stride-btn" id="modalSaveBtn"><i class="fas fa-save"></i> Guardar</button>
+                </div>
+            </div>
+        `;
+        document.body.appendChild(modalOverlay);
+        const closeModal = () => modalOverlay.remove();
+        modalOverlay.querySelector('.modal-close').onclick = closeModal;
+        modalOverlay.querySelector('#modalCancelBtn').onclick = closeModal;
+        modalOverlay.onclick = (e) => { if (e.target === modalOverlay) closeModal(); };
+        modalOverlay.querySelector('#modalSaveBtn').onclick = async () => {
+            const newName = modalOverlay.querySelector('#editProjectName').value.trim();
+            if (!newName) { customAlert('Atención', 'El nombre es obligatorio'); return; }
+            project.name = newName;
             await saveAndSync();
             renderAll();
-        }
+            closeModal();
+            showToast('Proyecto actualizado', 'success');
+        };
+        modalOverlay.querySelector('#modalDeleteBtn').onclick = async () => {
+            if (await customConfirm('Eliminar proyecto', `¿Eliminar permanentemente el proyecto "${project.name}" y todas sus tareas y sprints?`, true, 'Eliminar')) {
+                data.projects = data.projects.filter(p => p.id !== projectId);
+                const allowed = getAllowedProjectsForCurrentUser();
+                data.currentProjectId = allowed.length > 0 ? allowed[0].id : null;
+                await saveAndSync();
+                renderAll();
+                closeModal();
+                showToast(`Proyecto "${project.name}" eliminado`, 'info');
+            }
+        };
     }
 
     async function showNewProjectModal() {
@@ -4138,12 +4178,77 @@
         container.innerHTML = "";
         if (!proj) { container.innerHTML = "<p style='text-align:center; padding:24px; color:var(--text-3);'>📁 Selecciona o crea un proyecto</p>"; return; }
         if (!proj.participants || proj.participants.length === 0) { container.innerHTML = "<p style='text-align:center; padding:24px; color:var(--text-3);'>📭 No hay participantes registrados</p>"; return; }
+        const canEdit = canCurrentUserEditProject();
         proj.participants.forEach(m => {
             const div = document.createElement("div");
             div.className = "participant-item";
-            div.innerHTML = `<div><strong>${escapeHtml(m.name)}</strong> · ${escapeHtml(m.role)}<br><small><i class="fas fa-envelope"></i> ${escapeHtml(m.email)} | <i class="fas fa-phone"></i> ${escapeHtml(m.phone)}</small></div>`;
+            if (canEdit) div.title = "Doble clic para editar o eliminar participante";
+            div.innerHTML = `<div><strong>${escapeHtml(m.name)}</strong> · ${escapeHtml(m.role)}<br><small><i class="fas fa-envelope"></i> ${escapeHtml(m.email)} | <i class="fas fa-phone"></i> ${escapeHtml(m.phone)}</small></div>${canEdit ? '<div><i class="fas fa-pen" style="opacity:0.45;"></i></div>' : ''}`;
+            if (canEdit) div.ondblclick = (e) => { e.stopPropagation(); showMemberModal(m.id); };
             container.appendChild(div);
         });
+    }
+
+    async function showMemberModal(memberId) {
+        if (!canCurrentUserEditProject()) return;
+        const proj = currentProject();
+        if (!proj) return;
+        const member = (proj.participants || []).find(m => m.id === memberId);
+        if (!member) return;
+        const modalOverlay = document.createElement('div');
+        modalOverlay.className = 'modal-overlay';
+        modalOverlay.innerHTML = `
+            <div class="modal-content">
+                <div class="modal-header">
+                    <h3><i class="fas fa-user-edit" style="color:var(--accent);"></i> Editar participante</h3>
+                    <button class="modal-close"><i class="fas fa-times"></i></button>
+                </div>
+                <div class="form-row">
+                    <div class="form-group"><label>Nombre</label><input type="text" id="editName" value="${escapeHtml(member.name)}"></div>
+                    <div class="form-group"><label>Puesto / Rol</label><input type="text" id="editRole" value="${escapeHtml(member.role || '')}"></div>
+                </div>
+                <div class="form-row">
+                    <div class="form-group"><label>Correo electrónico</label><input type="email" id="editEmail" value="${escapeHtml(member.email || '')}"></div>
+                    <div class="form-group"><label>Celular</label><input type="text" id="editPhone" value="${escapeHtml(member.phone || '')}"></div>
+                </div>
+                <div class="modal-buttons">
+                    <button class="btn-secondary" id="modalCancelBtn">Cancelar</button>
+                    <button class="btn-danger" id="modalDeleteBtn"><i class="fas fa-trash"></i> Eliminar</button>
+                    <button class="stride-btn" id="modalSaveBtn"><i class="fas fa-save"></i> Guardar</button>
+                </div>
+            </div>
+        `;
+        document.body.appendChild(modalOverlay);
+        const closeModal = () => modalOverlay.remove();
+        modalOverlay.querySelector('.modal-close').onclick = closeModal;
+        modalOverlay.querySelector('#modalCancelBtn').onclick = closeModal;
+        modalOverlay.onclick = (e) => { if (e.target === modalOverlay) closeModal(); };
+        modalOverlay.querySelector('#modalSaveBtn').onclick = async () => {
+            const newName = modalOverlay.querySelector('#editName').value.trim();
+            if (!newName) { customAlert('Atención', 'El nombre es obligatorio'); return; }
+            member.name = newName;
+            member.role = modalOverlay.querySelector('#editRole').value;
+            member.email = modalOverlay.querySelector('#editEmail').value;
+            member.phone = modalOverlay.querySelector('#editPhone').value;
+            await saveAndSync();
+            renderAll();
+            closeModal();
+            showToast('Participante actualizado', 'success');
+        };
+        modalOverlay.querySelector('#modalDeleteBtn').onclick = async () => {
+            if (await customConfirm('Eliminar participante', `¿Eliminar a "${member.name}" del proyecto?`, true, 'Eliminar')) {
+                proj.participants = proj.participants.filter(m => m.id !== memberId);
+                (proj.tasks || []).forEach(t => {
+                    if (t.assignees && t.assignees.includes(memberId)) {
+                        t.assignees = t.assignees.filter(id => id !== memberId);
+                    }
+                });
+                await saveAndSync();
+                renderAll();
+                closeModal();
+                showToast(`Participante "${member.name}" eliminado`, 'info');
+            }
+        };
     }
 
     function renderKanban() {
@@ -4152,6 +4257,7 @@
         if (!proj) { board.innerHTML = "<p style='text-align:center; padding:24px; color:var(--text-3);'>📁 Selecciona o crea un proyecto</p>"; return; }
         const states = [{ key: "todo", title: "📋 TO DO" }, { key: "inprogress", title: "⚙️ IN PROGRESS" }, { key: "done", title: "✅ DONE" }];
         board.innerHTML = "";
+        const canEdit = canCurrentUserEditProject();
         states.forEach(col => {
             const colDiv = document.createElement("div");
             colDiv.className = "kanban-col";
@@ -4161,25 +4267,202 @@
                 const assignees = (task.assignees || []).map(id => getParticipantById(proj, id)).filter(Boolean);
                 const sprint = task.sprintId ? getSprintById(proj, task.sprintId) : null;
                 const colorCode = getTaskColor(task);
+                const colorName = task.status === "done" ? "Azul" : (colorCode === "#10b981" ? "Verde" : (colorCode === "#f59e0b" ? "Naranja" : "Rojo"));
                 const card = document.createElement("div");
                 card.className = "task-card";
-                card.style.borderLeftColor = colorCode;
+                card.style.borderLeftColor = task.status === "done" ? "#3b82f6" : (task.status === "inprogress" ? "#f59e0b" : "#94a3b8");
+                if (canEdit) card.title = "Doble clic para editar o eliminar tarea";
                 const assigneesHtml = assignees.length
-                    ? `<span class="assignees-badge">${assignees.slice(0, 3).map(a => `<span class="assignee-avatar">${a.name.slice(0, 2).toUpperCase()}</span>`).join('')}</span>`
-                    : `<span class="badge">Sin asignar</span>`;
-                card.innerHTML = `<div class="task-title"><strong>${escapeHtml(task.title)}</strong> ${assigneesHtml}</div><div class="task-meta"><span>${formatDateDMY(task.startDate)} → ${formatDateDMY(task.endDate)} (${task.duration || 0}d)</span><span>${sprint ? sprint.name : "Backlog"}</span></div>`;
-                if (canCurrentUserEditProject()) {
-                    card.ondblclick = async () => {
-                        const nextStatus = task.status === 'todo' ? 'inprogress' : (task.status === 'inprogress' ? 'done' : 'todo');
-                        task.status = nextStatus;
-                        await saveAndSync();
-                        renderAll();
-                    };
+                    ? `<span class="assignees-badge" title="${escapeHtml(assignees.map(a => a.name).join(', '))}">${assignees.slice(0, 3).map(a => `<span class="assignee-avatar">${escapeHtml(a.name.split(' ').map(n => n[0]).join('').substring(0, 2).toUpperCase())}</span>`).join('')}${assignees.length > 3 ? `<span style="font-size:0.6rem;">+${assignees.length - 3}</span>` : ''}</span>`
+                    : `<span class="badge"><i class="fas fa-user"></i> Sin asignar</span>`;
+                card.innerHTML = `<div class="task-title"><strong>${escapeHtml(task.title)}</strong> ${assigneesHtml} <span class="badge" style="background:${colorCode}20; color:${colorCode};">● ${colorName}</span></div><div class="task-meta"><span><i class="far fa-calendar-alt"></i> ${formatDateDMY(task.startDate)} → ${formatDateDMY(task.endDate)} (${task.duration || 0}d)</span><span><i class="fas fa-tag"></i> ${sprint ? escapeHtml(sprint.name) : "Backlog"}</span></div>`;
+                if (canEdit) {
+                    card.ondblclick = (e) => { e.stopPropagation(); showTaskModal(task.id); };
                 }
                 colDiv.appendChild(card);
             });
             board.appendChild(colDiv);
         });
+    }
+
+    async function showTaskModal(taskId) {
+        if (!canCurrentUserEditProject()) return;
+        const proj = currentProject();
+        if (!proj) return;
+        const task = (proj.tasks || []).find(t => t.id === taskId);
+        if (!task) return;
+
+        const modalOverlay = document.createElement('div');
+        modalOverlay.className = 'modal-overlay';
+        modalOverlay.innerHTML = `
+            <div class="modal-content" style="max-width: 650px;">
+                <div class="modal-header">
+                    <h3><i class="fas fa-tasks" style="color:var(--accent);"></i> Editar tarea</h3>
+                    <button class="modal-close"><i class="fas fa-times"></i></button>
+                </div>
+                <div class="form-row">
+                    <div class="form-group" style="flex:2;">
+                        <label>Título</label>
+                        <textarea id="editTaskTitle" rows="2" style="width:100%; padding:10px 12px; border-radius:12px; border:1px solid var(--line-2); background:var(--bg-card-subtle); color:var(--text);">${escapeHtml(task.title)}</textarea>
+                    </div>
+                    <div class="form-group">
+                        <label>Duración (días)</label>
+                        <input type="number" id="editTaskDuration" value="${task.duration || ''}" min="1" style="width:100%; padding:10px 12px; border-radius:12px; border:1px solid var(--line-2); background:var(--bg-card-subtle); color:var(--text);">
+                    </div>
+                </div>
+                <div class="form-row">
+                    <div class="form-group">
+                        <label>Fecha inicio</label>
+                        <input type="date" id="editTaskStartDate" value="${task.startDate || ''}" style="width:100%; padding:10px 12px; border-radius:12px; border:1px solid var(--line-2); background:var(--bg-card-subtle); color:var(--text);">
+                    </div>
+                    <div class="form-group">
+                        <label>Fecha fin</label>
+                        <input type="date" id="editTaskEndDate" value="${task.endDate || ''}" style="width:100%; padding:10px 12px; border-radius:12px; border:1px solid var(--line-2); background:var(--bg-card-subtle); color:var(--text);">
+                    </div>
+                    <div class="form-group">
+                        <label>Estado</label>
+                        <select id="editTaskStatus" style="width:100%; padding:10px 12px; border-radius:12px; border:1px solid var(--line-2); background:var(--bg-card-subtle); color:var(--text);">
+                            <option value="todo" ${task.status === 'todo' ? 'selected' : ''}>📋 To Do</option>
+                            <option value="inprogress" ${task.status === 'inprogress' ? 'selected' : ''}>⚙️ En Progreso</option>
+                            <option value="done" ${task.status === 'done' ? 'selected' : ''}>✅ Hecho</option>
+                        </select>
+                    </div>
+                </div>
+                <div class="form-row">
+                    <div class="form-group full-width">
+                        <label>Sprint</label>
+                        <select id="editTaskSprint" style="width:100%; padding:10px 12px; border-radius:12px; border:1px solid var(--line-2); background:var(--bg-card-subtle); color:var(--text);">
+                            <option value="">📦 Backlog</option>
+                            ${(proj.sprints || []).map(s => `<option value="${s.id}" ${task.sprintId === s.id ? 'selected' : ''}>🚀 ${escapeHtml(s.name)} (${formatDateDMY(s.startDate)} → ${formatDateDMY(s.endDate)})</option>`).join('')}
+                        </select>
+                    </div>
+                </div>
+                <div class="form-row">
+                    <div class="form-group full-width">
+                        <label>Asignar a (selección múltiple)</label>
+                        <div id="editAssigneesList" style="max-height:150px; overflow-y:auto; border:1px solid var(--line-2); border-radius:12px; background:var(--bg-card-subtle);"></div>
+                    </div>
+                </div>
+                <div id="editWarning" class="warning-text" style="padding:8px 12px; border-radius:12px; margin-bottom:12px;"></div>
+                <div class="modal-buttons">
+                    <button class="btn-secondary" id="modalCancelBtn">Cancelar</button>
+                    <button class="btn-danger" id="modalDeleteBtn"><i class="fas fa-trash"></i> Eliminar</button>
+                    <button class="stride-btn" id="modalSaveBtn"><i class="fas fa-save"></i> Guardar</button>
+                </div>
+            </div>
+        `;
+        document.body.appendChild(modalOverlay);
+        const closeModal = () => modalOverlay.remove();
+        modalOverlay.querySelector('.modal-close').onclick = closeModal;
+        modalOverlay.querySelector('#modalCancelBtn').onclick = closeModal;
+        modalOverlay.onclick = (e) => { if (e.target === modalOverlay) closeModal(); };
+
+        const editAssigneesContainer = modalOverlay.querySelector('#editAssigneesList');
+        if (proj.participants && proj.participants.length > 0) {
+            proj.participants.forEach(p => {
+                const isChecked = task.assignees && task.assignees.includes(p.id);
+                const lbl = document.createElement('label');
+                lbl.className = 'assignee-checkbox';
+                lbl.innerHTML = `<input type="checkbox" value="${p.id}" class="edit-assignee-checkbox" ${isChecked ? 'checked' : ''}><span>${escapeHtml(p.name)} <small style="color:var(--text-3);">(${escapeHtml(p.role || '')})</small></span>`;
+                editAssigneesContainer.appendChild(lbl);
+            });
+        } else {
+            editAssigneesContainer.innerHTML = '<div style="color:var(--text-3); font-size:0.75rem; padding:12px;">No hay participantes registrados</div>';
+        }
+
+        const durationInput = modalOverlay.querySelector('#editTaskDuration');
+        const startDateInput = modalOverlay.querySelector('#editTaskStartDate');
+        const endDateInput = modalOverlay.querySelector('#editTaskEndDate');
+        const sprintSelect = modalOverlay.querySelector('#editTaskSprint');
+        const warningDiv = modalOverlay.querySelector('#editWarning');
+
+        const validateChanges = () => {
+            const start = startDateInput.value;
+            const end = endDateInput.value;
+            const dur = durationInput.value;
+            const sprintId = sprintSelect.value;
+
+            if (start && dur && dur > 0) {
+                const newEnd = addDaysToYMD(start, parseInt(dur, 10) - 1);
+                if (newEnd && endDateInput.value !== newEnd) endDateInput.value = newEnd;
+            }
+            if (start && end && !dur) {
+                const newDur = diffDaysInUTC(start, end) + 1;
+                if (newDur > 0) durationInput.value = newDur;
+            }
+
+            if (sprintId) {
+                if (!start || !endDateInput.value || !durationInput.value) {
+                    warningDiv.innerHTML = "⚠️ Para un sprint es obligatorio: Duración, Fecha inicio y Fecha fin";
+                    warningDiv.style.background = "var(--danger-soft)";
+                    warningDiv.style.color = "var(--danger)";
+                    return false;
+                }
+                const sprint = getSprintById(proj, sprintId);
+                if (sprint) {
+                    if (new Date(start) < new Date(sprint.startDate)) {
+                        warningDiv.innerHTML = `⚠️ La fecha inicio (${formatDateDMY(start)}) es anterior al inicio del sprint (${formatDateDMY(sprint.startDate)})`;
+                        warningDiv.style.background = "var(--danger-soft)";
+                        warningDiv.style.color = "var(--danger)";
+                        return false;
+                    }
+                    if (new Date(endDateInput.value) > new Date(sprint.endDate)) {
+                        warningDiv.innerHTML = `⚠️ La fecha fin (${formatDateDMY(endDateInput.value)}) es posterior al fin del sprint (${formatDateDMY(sprint.endDate)})`;
+                        warningDiv.style.background = "var(--danger-soft)";
+                        warningDiv.style.color = "var(--danger)";
+                        return false;
+                    }
+                    warningDiv.innerHTML = "✅ Tarea dentro del rango del sprint";
+                    warningDiv.style.background = "var(--ok-soft)";
+                    warningDiv.style.color = "var(--ok)";
+                    return true;
+                }
+            }
+            warningDiv.innerHTML = "📦 Backlog: Duración y fechas son opcionales";
+            warningDiv.style.background = "var(--ok-soft)";
+            warningDiv.style.color = "var(--ok)";
+            return true;
+        };
+
+        durationInput.oninput = validateChanges;
+        startDateInput.onchange = validateChanges;
+        endDateInput.onchange = validateChanges;
+        sprintSelect.onchange = validateChanges;
+        validateChanges();
+
+        modalOverlay.querySelector('#modalSaveBtn').onclick = async () => {
+            const newTitle = modalOverlay.querySelector('#editTaskTitle').value.trim();
+            if (!newTitle) { customAlert('Atención', 'El título es obligatorio'); return; }
+            const newSprintId = sprintSelect.value || null;
+            const newStartDate = startDateInput.value || null;
+            const newEndDate = endDateInput.value || null;
+            const newDuration = durationInput.value ? parseInt(durationInput.value, 10) : null;
+            if (newSprintId && !validateChanges()) {
+                customAlert('Advertencia', warningDiv.textContent, 'fa-exclamation-triangle');
+                return;
+            }
+            task.title = newTitle;
+            task.assignees = Array.from(modalOverlay.querySelectorAll('#editAssigneesList .edit-assignee-checkbox:checked')).map(cb => cb.value);
+            task.sprintId = newSprintId;
+            task.duration = newDuration;
+            task.startDate = newStartDate;
+            task.endDate = newEndDate;
+            task.status = modalOverlay.querySelector('#editTaskStatus').value;
+            await saveAndSync();
+            renderAll();
+            closeModal();
+            showToast(`Tarea "${task.title}" actualizada`, 'success');
+        };
+
+        modalOverlay.querySelector('#modalDeleteBtn').onclick = async () => {
+            if (await customConfirm('Eliminar tarea', `¿Eliminar permanentemente "${task.title}"?`, true, 'Eliminar')) {
+                proj.tasks = proj.tasks.filter(t => t.id !== taskId);
+                await saveAndSync();
+                renderAll();
+                closeModal();
+                showToast(`Tarea "${task.title}" eliminada`, 'info');
+            }
+        };
     }
 
     function renderSprintsAndBacklog() {
@@ -4196,7 +4479,9 @@
                 const tasksOfSprint = sortTasksByStartDate((proj.tasks || []).filter(t => t.sprintId === sprint.id));
                 const div = document.createElement("div");
                 div.className = "sprint-card";
+                if (canEdit) div.title = "Doble clic para editar o eliminar sprint";
                 div.innerHTML = `<div><strong><i class="fas fa-calendar-alt"></i> ${escapeHtml(sprint.name)}</strong><br><small>📅 ${formatDateDMY(sprint.startDate)} → ${formatDateDMY(sprint.endDate)} · 🎯 ${escapeHtml(sprint.goal || "Sin objetivo")}</small></div><div class="sprint-tasks-list"></div>`;
+                if (canEdit) div.ondblclick = (e) => { e.stopPropagation(); showSprintModal(sprint.id); };
                 const taskContainer = div.querySelector('.sprint-tasks-list');
                 tasksOfSprint.forEach(task => {
                     const row = document.createElement("div");
@@ -4207,7 +4492,9 @@
                             ${proj.sprints.filter(s => s.id !== sprint.id).map(s => `<option value="${s.id}">🚀 ${escapeHtml(s.name)}</option>`).join('')}
                             <option value="backlog">📦 Mover a Backlog</option>
                         </select>`;
+                    if (canEdit) row.ondblclick = (e) => { e.stopPropagation(); showTaskModal(task.id); };
                     const sel = row.querySelector('.move-sprint-select');
+                    sel.onclick = (e) => e.stopPropagation();
                     sel.onchange = async (e) => {
                         if (!e.target.value) return;
                         await moveTaskToSprint(task.id, e.target.value === 'backlog' ? null : e.target.value);
@@ -4227,10 +4514,68 @@
                     <option value="">📋 Asignar a Sprint...</option>
                     ${(proj.sprints || []).map(s => `<option value="${s.id}">🚀 ${escapeHtml(s.name)}</option>`).join('')}
                 </select>`;
+            if (canEdit) div.ondblclick = (e) => { e.stopPropagation(); showTaskModal(task.id); };
             const sel = div.querySelector('.assign-sprint-select');
+            sel.onclick = (e) => e.stopPropagation();
             sel.onchange = async (e) => { if (e.target.value) await moveTaskToSprint(task.id, e.target.value); };
             backlogDiv.appendChild(div);
         });
+    }
+
+    async function showSprintModal(sprintId) {
+        if (!canCurrentUserEditProject()) return;
+        const proj = currentProject();
+        if (!proj) return;
+        const sprint = (proj.sprints || []).find(s => s.id === sprintId);
+        if (!sprint) return;
+        const modalOverlay = document.createElement('div');
+        modalOverlay.className = 'modal-overlay';
+        modalOverlay.innerHTML = `
+            <div class="modal-content">
+                <div class="modal-header">
+                    <h3><i class="fas fa-rocket" style="color:var(--accent);"></i> Editar Sprint</h3>
+                    <button class="modal-close"><i class="fas fa-times"></i></button>
+                </div>
+                <div class="form-row"><div class="form-group full-width"><label>Nombre</label><input type="text" id="editSprintName" value="${escapeHtml(sprint.name)}"></div></div>
+                <div class="form-row">
+                    <div class="form-group"><label>Fecha inicio</label><input type="date" id="editSprintStart" value="${sprint.startDate || ''}"></div>
+                    <div class="form-group"><label>Fecha fin</label><input type="date" id="editSprintEnd" value="${sprint.endDate || ''}"></div>
+                </div>
+                <div class="form-row"><div class="form-group full-width"><label>Objetivo</label><input type="text" id="editSprintGoal" value="${escapeHtml(sprint.goal || '')}"></div></div>
+                <div class="modal-buttons">
+                    <button class="btn-secondary" id="modalCancelBtn">Cancelar</button>
+                    <button class="btn-danger" id="modalDeleteBtn"><i class="fas fa-trash"></i> Eliminar</button>
+                    <button class="stride-btn" id="modalSaveBtn"><i class="fas fa-save"></i> Guardar</button>
+                </div>
+            </div>
+        `;
+        document.body.appendChild(modalOverlay);
+        const closeModal = () => modalOverlay.remove();
+        modalOverlay.querySelector('.modal-close').onclick = closeModal;
+        modalOverlay.querySelector('#modalCancelBtn').onclick = closeModal;
+        modalOverlay.onclick = (e) => { if (e.target === modalOverlay) closeModal(); };
+        modalOverlay.querySelector('#modalSaveBtn').onclick = async () => {
+            const newName = modalOverlay.querySelector('#editSprintName').value.trim();
+            if (!newName) { customAlert('Atención', 'El nombre es obligatorio'); return; }
+            sprint.name = newName;
+            sprint.startDate = modalOverlay.querySelector('#editSprintStart').value;
+            sprint.endDate = modalOverlay.querySelector('#editSprintEnd').value;
+            sprint.goal = modalOverlay.querySelector('#editSprintGoal').value;
+            await saveAndSync();
+            renderAll();
+            closeModal();
+            showToast('Sprint actualizado', 'success');
+        };
+        modalOverlay.querySelector('#modalDeleteBtn').onclick = async () => {
+            if (await customConfirm('Eliminar sprint', `¿Eliminar el sprint "${sprint.name}"? Sus tareas pasarán al Backlog.`, true, 'Eliminar')) {
+                (proj.tasks || []).forEach(t => { if (t.sprintId === sprintId) t.sprintId = null; });
+                proj.sprints = proj.sprints.filter(s => s.id !== sprintId);
+                await saveAndSync();
+                renderAll();
+                closeModal();
+                showToast(`Sprint "${sprint.name}" eliminado`, 'info');
+            }
+        };
     }
 
     function renderGantt() {
