@@ -656,6 +656,7 @@
             <span class="avatar" id="userAvatar">S</span>
             <span id="userNameDisplay">Stakeholder</span>
         </div>
+        <div class="sync-status hidden" id="syncStatus"><i class="fas fa-cloud-upload-alt"></i> <span>Conectando...</span></div>
         <span class="session-timer-pill hidden" id="sessionTimer" title="Tiempo restante de sesión (doble clic para herramientas)">00:00</span>
         <button type="button" class="ui-icon-btn hidden" id="settingsBtn" title="Configuración Manager">
             <i class="fas fa-cog"></i>
@@ -692,7 +693,7 @@
                     <div class="stat"><div class="stat-value" id="statMembers">0</div><div class="stat-label">Participantes</div></div>
                     <div class="stat"><div class="stat-value" id="statTasksTotal">0</div><div class="stat-label">Tareas</div></div>
                 </div>
-                <div class="sync-status" id="syncStatus"><i class="fas fa-cloud-upload-alt"></i> <span>Conectando...</span></div>
+
             </div>
         </div>
 
@@ -1347,7 +1348,9 @@
                         if (allowed.length > 0 && (!data.currentProjectId || !allowed.some(p => p.id === data.currentProjectId))) {
                             data.currentProjectId = allowed[0].id;
                         }
-                        renderAll();
+                        if (!document.querySelector('.modal-overlay')) {
+                            renderAll();
+                        }
                         enforceActiveUserPermissionsRealtime(true);
                         updateSyncStatus('synced', 'Actualizado en vivo');
                     }
@@ -3629,6 +3632,7 @@
         const logged = !!currentUser;
         $id('userBadgePill').classList.toggle('hidden', !logged);
         $id('userBadgePill').classList.toggle('admin', isManager);
+        if ($id('syncStatus')) $id('syncStatus').classList.toggle('hidden', !logged);
         $id('settingsBtn').classList.toggle('hidden', !isManager);
         $id('logoutBtn').classList.toggle('hidden', !logged);
         $id('sessionTimer').classList.toggle('hidden', !logged);
@@ -4104,7 +4108,7 @@
             btn.className = `project-btn ${data.currentProjectId === proj.id ? 'active' : ''}`;
             btn.innerText = proj.name;
             btn.onclick = async () => { data.currentProjectId = proj.id; if (isManager) await saveAndSync(); renderAll(); };
-            if (isManager) btn.ondblclick = (e) => { e.stopPropagation(); showProjectModal(proj.id); };
+            if (isManager) bindDoubleAction(btn, () => showProjectModal(proj.id));
             container.appendChild(btn);
         });
     }
@@ -4116,46 +4120,44 @@
         const modalOverlay = document.createElement('div');
         modalOverlay.className = 'modal-overlay';
         modalOverlay.innerHTML = `
-            <div class="modal-content" style="max-width: 480px;">
-                <div class="modal-header">
-                    <h3><i class="fas fa-folder-open" style="color:var(--accent);"></i> Editar Proyecto</h3>
-                    <button class="modal-close"><i class="fas fa-times"></i></button>
-                </div>
-                <div class="form-row">
-                    <div class="form-group full-width">
-                        <label>Nombre del proyecto</label>
-                        <input type="text" id="editProjectName" value="${escapeHtml(project.name)}">
-                    </div>
-                </div>
-                <div class="modal-buttons">
-                    <button class="btn-secondary" id="modalCancelBtn">Cancelar</button>
-                    <button class="btn-danger" id="modalDeleteBtn"><i class="fas fa-trash"></i> Eliminar</button>
-                    <button class="stride-btn" id="modalSaveBtn"><i class="fas fa-save"></i> Guardar</button>
+            <div class="modal-content" style="max-width: 420px; text-align: center;">
+                <div style="font-size: 2.6rem; color: var(--accent); margin-bottom: 12px;"><i class="fas fa-folder-open"></i></div>
+                <h3 style="justify-content: center; margin-bottom: 8px; font-size: 20px; font-weight: 700;">Editar Proyecto</h3>
+                <p style="color:var(--text-2); font-size:14px; line-height:1.5; margin-bottom: 18px;">Modifica el nombre del proyecto o elimínalo si ya no lo necesitas.</p>
+                <input type="text" id="editProjectName" value="${escapeHtml(project.name)}" placeholder="Nombre del proyecto" style="width:100%; padding:11px 14px; border-radius:12px; border:1px solid var(--line-2); background:var(--bg-sunk); margin-bottom:18px; outline:none; color:var(--text); font-size:14px;">
+                <div class="modal-buttons" style="justify-content: center; margin-top: 8px;">
+                    <button type="button" class="btn-secondary" id="modalCancelBtn">Cancelar</button>
+                    <button type="button" class="btn-danger" id="modalDeleteBtn"><i class="fas fa-trash"></i> Eliminar</button>
+                    <button type="button" class="ui-btn ui-btn-primary" id="modalSaveBtn">Guardar</button>
                 </div>
             </div>
         `;
         document.body.appendChild(modalOverlay);
+        const inp = modalOverlay.querySelector('#editProjectName');
+        setTimeout(() => { inp.focus(); inp.select(); }, 60);
         const closeModal = () => modalOverlay.remove();
-        modalOverlay.querySelector('.modal-close').onclick = closeModal;
         modalOverlay.querySelector('#modalCancelBtn').onclick = closeModal;
         modalOverlay.onclick = (e) => { if (e.target === modalOverlay) closeModal(); };
-        modalOverlay.querySelector('#modalSaveBtn').onclick = async () => {
-            const newName = modalOverlay.querySelector('#editProjectName').value.trim();
-            if (!newName) { customAlert('Atención', 'El nombre es obligatorio'); return; }
+        const doSave = async () => {
+            const newName = inp.value.trim();
+            if (!newName) { await customAlert('Atención', 'El nombre es obligatorio'); return; }
             project.name = newName;
             await saveAndSync();
-            renderAll();
             closeModal();
+            renderAll();
             showToast('Proyecto actualizado', 'success');
         };
+        modalOverlay.querySelector('#modalSaveBtn').onclick = doSave;
+        inp.onkeydown = (e) => { if (e.key === 'Enter') { e.preventDefault(); doSave(); } };
         modalOverlay.querySelector('#modalDeleteBtn').onclick = async () => {
-            if (await customConfirm('Eliminar proyecto', `¿Eliminar permanentemente el proyecto "${project.name}" y todas sus tareas y sprints?`, true, 'Eliminar')) {
+            const ok = await customConfirm('Eliminar proyecto', `¿Eliminar permanentemente el proyecto "${project.name}" y todas sus tareas y sprints?`, true, 'Eliminar');
+            if (ok) {
                 data.projects = data.projects.filter(p => p.id !== projectId);
                 const allowed = getAllowedProjectsForCurrentUser();
                 data.currentProjectId = allowed.length > 0 ? allowed[0].id : null;
                 await saveAndSync();
-                renderAll();
                 closeModal();
+                renderAll();
                 showToast(`Proyecto "${project.name}" eliminado`, 'info');
             }
         };
@@ -4184,7 +4186,7 @@
             div.className = "participant-item";
             if (canEdit) div.title = "Doble clic para editar o eliminar participante";
             div.innerHTML = `<div><strong>${escapeHtml(m.name)}</strong> · ${escapeHtml(m.role)}<br><small><i class="fas fa-envelope"></i> ${escapeHtml(m.email)} | <i class="fas fa-phone"></i> ${escapeHtml(m.phone)}</small></div>${canEdit ? '<div><i class="fas fa-pen" style="opacity:0.45;"></i></div>' : ''}`;
-            if (canEdit) div.ondblclick = (e) => { e.stopPropagation(); showMemberModal(m.id); };
+            if (canEdit) bindDoubleAction(div, () => showMemberModal(m.id));
             container.appendChild(div);
         });
     }
@@ -4277,7 +4279,7 @@
                     : `<span class="badge"><i class="fas fa-user"></i> Sin asignar</span>`;
                 card.innerHTML = `<div class="task-title"><strong>${escapeHtml(task.title)}</strong> ${assigneesHtml} <span class="badge" style="background:${colorCode}20; color:${colorCode};">● ${colorName}</span></div><div class="task-meta"><span><i class="far fa-calendar-alt"></i> ${formatDateDMY(task.startDate)} → ${formatDateDMY(task.endDate)} (${task.duration || 0}d)</span><span><i class="fas fa-tag"></i> ${sprint ? escapeHtml(sprint.name) : "Backlog"}</span></div>`;
                 if (canEdit) {
-                    card.ondblclick = (e) => { e.stopPropagation(); showTaskModal(task.id); };
+                    bindDoubleAction(card, () => showTaskModal(task.id));
                 }
                 colDiv.appendChild(card);
             });
@@ -4481,7 +4483,7 @@
                 div.className = "sprint-card";
                 if (canEdit) div.title = "Doble clic para editar o eliminar sprint";
                 div.innerHTML = `<div><strong><i class="fas fa-calendar-alt"></i> ${escapeHtml(sprint.name)}</strong><br><small>📅 ${formatDateDMY(sprint.startDate)} → ${formatDateDMY(sprint.endDate)} · 🎯 ${escapeHtml(sprint.goal || "Sin objetivo")}</small></div><div class="sprint-tasks-list"></div>`;
-                if (canEdit) div.ondblclick = (e) => { e.stopPropagation(); showSprintModal(sprint.id); };
+                if (canEdit) bindDoubleAction(div, () => showSprintModal(sprint.id));
                 const taskContainer = div.querySelector('.sprint-tasks-list');
                 tasksOfSprint.forEach(task => {
                     const row = document.createElement("div");
@@ -4492,7 +4494,7 @@
                             ${proj.sprints.filter(s => s.id !== sprint.id).map(s => `<option value="${s.id}">🚀 ${escapeHtml(s.name)}</option>`).join('')}
                             <option value="backlog">📦 Mover a Backlog</option>
                         </select>`;
-                    if (canEdit) row.ondblclick = (e) => { e.stopPropagation(); showTaskModal(task.id); };
+                    if (canEdit) bindDoubleAction(row, () => showTaskModal(task.id));
                     const sel = row.querySelector('.move-sprint-select');
                     sel.onclick = (e) => e.stopPropagation();
                     sel.onchange = async (e) => {
@@ -4514,7 +4516,7 @@
                     <option value="">📋 Asignar a Sprint...</option>
                     ${(proj.sprints || []).map(s => `<option value="${s.id}">🚀 ${escapeHtml(s.name)}</option>`).join('')}
                 </select>`;
-            if (canEdit) div.ondblclick = (e) => { e.stopPropagation(); showTaskModal(task.id); };
+            if (canEdit) bindDoubleAction(div, () => showTaskModal(task.id));
             const sel = div.querySelector('.assign-sprint-select');
             sel.onclick = (e) => e.stopPropagation();
             sel.onchange = async (e) => { if (e.target.value) await moveTaskToSprint(task.id, e.target.value); };
@@ -4704,6 +4706,27 @@
         let totalTasks = 0;
         allowed.forEach(p => totalTasks += (p.tasks || []).length);
         $id("statTasksTotal").innerText = totalTasks;
+    }
+
+    function bindDoubleAction(el, handler) {
+        if (!el || typeof handler !== 'function') return;
+        el.ondblclick = (e) => {
+            e.preventDefault();
+            e.stopPropagation();
+            handler(e);
+        };
+        let lastTap = 0;
+        el.addEventListener('touchend', (e) => {
+            const now = Date.now();
+            if (now - lastTap < 340) {
+                lastTap = 0;
+                e.preventDefault();
+                e.stopPropagation();
+                handler(e);
+            } else {
+                lastTap = now;
+            }
+        }, { passive: false });
     }
 
     function escapeHtml(s) {
