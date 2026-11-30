@@ -1235,7 +1235,17 @@
     let isPrimaryManager = false;
     let activeManagerName = 'Manager';
 
-    function saveStrideConfig(showToastMsg = false) {
+    let lastLocalConfigEditAt = 0;
+    let isSavingConfigToCloud = false;
+
+    function isEditingConfigField(inputId) {
+        const el = $id(inputId);
+        return !!(el && document.activeElement === el);
+    }
+
+    function persistStrideConfigLocally() {
+        lastLocalConfigEditAt = Date.now();
+        strideConfig._updatedAt = lastLocalConfigEditAt;
         try {
             const clean = { ...strideConfig };
             delete clean.backupPassword;
@@ -1243,12 +1253,21 @@
         } catch (e) {
             console.warn('Error guardando strideConfig:', e);
         }
+    }
+
+    function saveStrideConfig(showToastMsg = false) {
+        persistStrideConfigLocally();
         syncStrideSettingsToCloud();
         if (showToastMsg) showToast('Configuración guardada');
     }
 
     async function syncStrideSettingsToCloud() {
         if (!supabaseClient) return;
+        if (isSavingConfigToCloud) {
+            setTimeout(() => { syncStrideSettingsToCloud(); }, 400);
+            return;
+        }
+        isSavingConfigToCloud = true;
         try {
             const payload = JSON.parse(JSON.stringify(strideConfig));
             delete payload.backupPassword;
@@ -1257,11 +1276,22 @@
                 data: payload,
                 updated_at: new Date().toISOString()
             }, { onConflict: 'user_id' });
-        } catch (_) {}
+        } catch (_) {
+        } finally {
+            isSavingConfigToCloud = false;
+        }
     }
 
     async function pullStrideSettingsFromCloud() {
-        if (!supabaseClient) return;
+        if (!supabaseClient || isSavingConfigToCloud) return;
+        if (
+            isEditingConfigField('appNameInput') ||
+            isEditingConfigField('headerSubtitleInput') ||
+            isEditingConfigField('introTextInput') ||
+            (Date.now() - lastLocalConfigEditAt < 3500)
+        ) {
+            return;
+        }
         try {
             const { data: result, error } = await supabaseClient
                 .from('app_data')
@@ -1269,6 +1299,10 @@
                 .eq('user_id', SETTINGS_USER_ID)
                 .maybeSingle();
             if (!error && result && result.data && typeof result.data === 'object') {
+                const remoteTs = Number(result.data._updatedAt || 0);
+                const localTs = Number(strideConfig._updatedAt || lastLocalConfigEditAt || 0);
+                if (localTs > remoteTs) return;
+
                 const prevLocalSh = Array.isArray(strideConfig.stakeholders) ? strideConfig.stakeholders : [];
                 strideConfig = { ...STRIDE_DEFAULT_CONFIG, ...result.data };
                 if (!Array.isArray(strideConfig.faces)) strideConfig.faces = [];
@@ -1356,6 +1390,18 @@
                     }
 
                     if (row.user_id === SETTINGS_USER_ID) {
+                        if (
+                            isSavingConfigToCloud ||
+                            isEditingConfigField('appNameInput') ||
+                            isEditingConfigField('headerSubtitleInput') ||
+                            isEditingConfigField('introTextInput') ||
+                            (Date.now() - lastLocalConfigEditAt < 3500)
+                        ) {
+                            return;
+                        }
+                        const remoteRtTs = Number(row.data._updatedAt || 0);
+                        const localRtTs = Number(strideConfig._updatedAt || lastLocalConfigEditAt || 0);
+                        if (localRtTs > remoteRtTs) return;
                         strideConfig = { ...STRIDE_DEFAULT_CONFIG, ...row.data };
                         delete strideConfig.backupPassword;
                         localStorage.setItem('stride_app_config_v2', JSON.stringify(strideConfig));
@@ -1688,16 +1734,26 @@
         const nameEl = $id('introAppName');
         const contentEl = $id('introContent');
 
+        nameEl.style.display = 'none';
+        nameEl.classList.remove('visible');
+        contentEl.style.display = 'flex';
+        contentEl.style.opacity = '1';
         nameEl.textContent = strideConfig.appName || 'Stride';
         if (logoData) {
+            logoImg.classList.remove('animate');
+            void logoImg.offsetWidth;
             logoImg.src = logoData;
             logoImg.style.display = 'block';
+            logoImg.classList.add('animate');
         } else {
             logoImg.style.display = 'none';
         }
         if (hasText) {
             textEl.textContent = strideConfig.introText;
             textEl.style.display = 'block';
+            textEl.style.animation = 'none';
+            void textEl.offsetWidth;
+            textEl.style.animation = '';
         } else {
             textEl.style.display = 'none';
         }
@@ -3226,8 +3282,14 @@
             applyAdminPermissionsToSettingsModal();
             $id('settingsModal').classList.add('active');
         };
-        $id('closeSettingsBtn').onclick = () => {
-            saveStrideConfig(true);
+        $id('closeSettingsBtn').onclick = async () => {
+            if ($id('appNameInput')) strideConfig.appName = $id('appNameInput').value;
+            if ($id('headerSubtitleInput')) strideConfig.headerSubtitle = $id('headerSubtitleInput').value;
+            if ($id('introTextInput')) strideConfig.introText = $id('introTextInput').value;
+            applyStrideConfig();
+            persistStrideConfigLocally();
+            await syncStrideSettingsToCloud();
+            showToast('Configuración guardada');
             $id('settingsModal').classList.remove('active');
         };
         $id('settingsModal').onclick = (e) => { if (e.target === $id('settingsModal')) $id('settingsModal').classList.remove('active'); };
@@ -3305,8 +3367,16 @@
         const bindText = (id, key) => {
             const el = $id(id);
             if (!el) return;
-            el.addEventListener('input', () => { strideConfig[key] = el.value; applyStrideConfig(); });
-            el.addEventListener('change', () => { strideConfig[key] = el.value; saveStrideConfig(); applyStrideConfig(); });
+            el.addEventListener('input', () => {
+                strideConfig[key] = el.value;
+                persistStrideConfigLocally();
+                applyStrideConfig();
+            });
+            el.addEventListener('change', () => {
+                strideConfig[key] = el.value;
+                saveStrideConfig();
+                applyStrideConfig();
+            });
         };
         bindText('appNameInput', 'appName');
         bindText('headerSubtitleInput', 'headerSubtitle');
@@ -4847,10 +4917,12 @@
             }
             await iniciarSesion(session.role, session.isManager, session.isPrimary, session.displayName || session.role);
         } else {
-            await pullStrideSettingsFromCloud();
-            applyStrideConfig();
             renderCarouselLogin();
             runIntroAnimation();
+            pullStrideSettingsFromCloud().then(() => {
+                applyStrideConfig();
+                renderCarouselLogin();
+            });
         }
     });
 </script>
